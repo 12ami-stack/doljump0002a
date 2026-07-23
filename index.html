@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8"><title>無限横スクロール（完全修正版）</title>
+    <style>body{margin:0;overflow:hidden;background:#0f172a;display:flex;justify-content:center;align-items:center;height:100vh;}canvas{border:4px solid #fff;box-shadow:0 0 30px rgba(255,255,255,0.25);}</style>
+</head>
+<body>
+<canvas id="gameCanvas" width="1200" height="600"></canvas>
+<script>
+const canvas = document.getElementById('gameCanvas'), ctx = canvas.getContext('2d'), keys = {}, bgLayers = [{s:0.1,c:'#1e293b',h:0.75},{s:0.3,c:'#273549',h:0.55},{s:0.5,c:'#38475c',h:0.35}];
+let score = 0, lastPlatX = 600, lastAirX = 500, platforms = [{x:0,y:480,width:600,height:150,type:'ground'}], popups = [];
+
+// 歩行速度 7.5%の75%（5.25）[cite: 1]
+const p = {x:150,y:300,w:36,h:54,vx:0,vy:0,spd:5.25,bJump:-16.25,mJump:-25,pwr:0,chg:false,g:0.65,jmp:true,dir:1,anim:0,mov:false,plat:'ground',canBoost:true,gasOut:0,respawning:false,respawnTimer:0,respawnSafe:null, intentionJump:false, spacePressed:false, wasOnPlat:true};
+
+function clearInputState() { 
+    for (const k in keys) keys[k] = false; 
+    p.chg = false; 
+    p.vx = 0; 
+    p.mov = false;
+    p.spacePressed = false;
+}
+
+window.addEventListener('keydown', e => {
+    if (e.repeat) return;
+    if (p.respawning) return;
+    
+    if ((e.code==='ArrowUp'||e.code==='KeyW') && p.wasOnPlat && !p.chg) { 
+        p.chg = true; 
+        p.pwr = 0; 
+    }
+    else if (e.code==='Space') {
+        // 足場にいる（または端の猶予内）のときは確実に通常ジャンプ扱いにする
+        if (p.wasOnPlat && !p.chg && !p.spacePressed) { 
+            p.vy = p.bJump; 
+            p.jmp = true; 
+            p.wasOnPlat = false; 
+            p.canBoost = true; 
+            p.intentionJump = true; 
+            p.spacePressed = true;
+        }
+        else if (!p.jmp && !p.chg && !p.spacePressed) { 
+            p.vy = p.bJump; 
+            p.jmp = true; 
+            p.canBoost = true; 
+            p.intentionJump = true; 
+            p.spacePressed = true;
+        }
+        // 純粋な空中でのみ2段ジャンプ（-25ドル）
+        else if (p.jmp && !p.wasOnPlat && p.canBoost && !p.spacePressed && score >= 25) { 
+            p.vy = p.bJump; 
+            score -= 25; 
+            p.canBoost = false; 
+            p.spacePressed = true;
+            popups.push({x:p.x-p.dir*26, y:p.y+10, text:'-25ドル', color:'#ef4444', life:100, vy:-0.6}); 
+        }
+    } 
+    else {
+        keys[e.code] = true;
+    }
+});
+
+window.addEventListener('keyup', e => {
+    if (p.respawning) return;
+    
+    if (e.code==='Space') {
+        p.spacePressed = false;
+    }
+    
+    if (e.code==='ArrowUp'||e.code==='KeyW') { 
+        if(p.chg){ 
+            if (score >= 25) { 
+                p.vy = p.bJump + (p.mJump - p.bJump) * p.pwr; 
+                score -= 25; 
+                popups.push({x:p.x-p.dir*26, y:p.y+10, text:'-25ドル', color:'#ef4444', life:100, vy:-0.6}); 
+            } else { 
+                p.vy = p.bJump * 0.35; 
+                p.gasOut = 30; 
+            } 
+            p.jmp = true; 
+            p.wasOnPlat = false;
+            p.chg = false; 
+            p.canBoost = true; 
+            p.intentionJump = true; 
+        } 
+    } else {
+        keys[e.code] = false;
+    }
+});
+
+window.addEventListener('blur', clearInputState);
+document.addEventListener('visibilitychange', () => { if (document.hidden) clearInputState(); });
+
+function update() {
+    if (p.respawning) {
+        p.respawnTimer--;
+        popups.forEach(pu => pu.y += pu.vy);
+        popups = popups.filter(pu => --pu.life > 0);
+        if (p.respawnTimer <= 0) {
+            const safe = p.respawnSafe;
+            p.x = safe ? safe.x + 30 : 150; 
+            p.y = safe ? safe.y - p.h - 100 : 150; 
+            p.vy = 0; 
+            p.vx = 0; 
+            p.chg = false; 
+            p.respawning = false; 
+            p.respawnSafe = null; 
+            p.intentionJump = false; 
+            p.wasOnPlat = true;
+            clearInputState(); // リスポーン完了時に入力状態を完全リセット
+        }
+        return;
+    }
+    
+    p.mov = false; const cSpd = p.chg ? p.spd * 0.2 : p.spd;
+    
+    if ((keys['ArrowLeft'] || keys['KeyA']) && !(keys['ArrowRight'] || keys['KeyD'])) { 
+        p.vx = -cSpd; p.dir = -1; p.mov = true; 
+    } else if ((keys['ArrowRight'] || keys['KeyD']) && !(keys['ArrowLeft'] || keys['KeyA'])) { 
+        p.vx = cSpd; p.dir = 1; p.mov = true; 
+    } else { 
+        p.vx = 0; 
+    }
+
+    if (p.chg) { p.pwr += 0.025; if(p.pwr>1) p.pwr = 1; }
+    if (p.gasOut > 0) p.gasOut--;
+    popups.forEach(pu => pu.y += pu.vy);
+    popups = popups.filter(pu => --pu.life > 0);
+    
+    const nextX = p.x + p.vx;
+    p.vy += p.g; p.y += p.vy; p.x = nextX; if (p.x < 0) p.x = 0;
+
+    if (p.mov && !p.jmp && !p.chg) { const prev = p.anim; p.anim += 0.22; if(Math.floor(p.anim)>Math.floor(prev)) score += (p.plat === 'air' ? 3 : 1); } else if(!p.mov) p.anim = 0;
+
+    let onPlat = false;
+    let currentPlat = null;
+    
+    platforms.forEach(pl => {
+        let canHit = false;
+        if (pl.type === 'ground') {
+            canHit = (p.y+p.h >= pl.y && p.y+p.h-p.vy <= pl.y+14);
+        } else {
+            canHit = (p.vy >= 0 && p.y+p.h >= pl.y && p.y+p.h-p.vy <= pl.y+12);
+        }
+
+        if (p.x+8 < pl.x+pl.width && p.x+p.w-8 > pl.x && canHit) { 
+            p.y = pl.y - p.h; 
+            p.vy = 0; 
+            onPlat = true; 
+            currentPlat = pl; 
+            p.plat = pl.type; 
+            p.canBoost = true; // すべての足場（空中ブロック含む）で着地時は通常ジャンプ・ブースト権を安全に維持
+            p.intentionJump = false; 
+        }
+    });
+
+    if (!p.jmp && !p.intentionJump && onPlat && currentPlat && currentPlat.type === 'ground') {
+        if (p.x + 8 < currentPlat.x) {
+            p.x = currentPlat.x - 8;
+            p.vx = 0;
+        } else if (p.x + p.w - 8 > currentPlat.x + currentPlat.width) {
+            p.x = currentPlat.x + currentPlat.width - p.w + 8;
+            p.vx = 0;
+        }
+    }
+
+    p.jmp = !onPlat;
+    if (onPlat) {
+        p.wasOnPlat = true;
+    } else {
+        if (p.vy > 3) {
+            p.wasOnPlat = false;
+        }
+    }
+
+    if (p.y > canvas.height) {
+        const safe = platforms.find(pl => pl.type==='ground' && pl.x+pl.width > p.x-350 && pl.x < p.x-350+canvas.width);
+        popups.push({x:p.x, y:canvas.height-30, text:'-50ドル', color:'#ef4444', life:120, vy:-0.3});
+        
+        // 穴に落ちた瞬間に移動・入力状態を完全にクリア
+        clearInputState();
+        p.respawnSafe = safe; 
+        p.respawning = true; 
+        p.respawnTimer = 120; 
+        p.vy = 0; 
+        p.vx = 0; 
+        p.chg = false; 
+        p.intentionJump = false; 
+        p.wasOnPlat = true; 
+        score -= 50;
+        return;
+    }
+    
+    const difficultyFactor = Math.min(p.x / 5000, 1.5);
+
+    const camX = p.x - 350;
+    while (lastPlatX < camX + canvas.width + 600) { 
+        const g = (100 + Math.random() * 120) * (1 + difficultyFactor * 0.4); 
+        const w = Math.max(80, (180 + Math.random() * 200) - difficultyFactor * 50); 
+        const y = Math.min(520, Math.max(320, 380 + (Math.random() * 160 - 80) * (1 + difficultyFactor))); 
+        platforms.push({x:lastPlatX+g, y:y, width:w, height:300, type:'ground'}); 
+        lastPlatX += g+w; 
+    }
+    while (lastAirX < camX + canvas.width + 600) { 
+        const g = 130 + Math.random() * 180; 
+        const w = 80 + Math.random() * 120; 
+        const y = 140 + Math.random() * 200; 
+        if(Math.random() > 0.2) platforms.push({x:lastAirX+g, y:y, width:w, height:25, type:'air'}); 
+        lastAirX += g+w; 
+    }
+    platforms = platforms.filter(pl => pl.x + pl.width > camX - 600);
+}
+
+function drawCharacter(c, x, y) {
+    c.save(); let sqY = p.chg ? p.pwr * 14 : 0, lLeg = 0, rLeg = 0, bY = 0, arm = 0;
+    c.translate(x + p.w/2, y + p.h/2 + (sqY/2)); c.scale(p.dir, (p.h - sqY)/p.h);
+    if (p.jmp && !p.wasOnPlat) { lLeg = -7; rLeg = -5; arm = -12; bY = -3; } else if (p.mov && !p.chg) { lLeg = Math.sin(p.anim)*9; rLeg = -Math.sin(p.anim)*9; arm = Math.sin(p.anim)*7; bY = Math.abs(Math.sin(p.anim*2))*3; }
+    let pCol = p.chg && Math.floor(Date.now()/50)%2===0 ? `rgb(${120+p.pwr*135},40,40)` : '#3b82f6';
+    ctx.fillStyle = pCol; ctx.fillRect(-12, -10-bY, 24, 28);
+    ctx.fillStyle = '#1e3a8a'; ctx.fillRect(-10+lLeg, 18-(lLeg<0?lLeg/2:0), 8, 14);
+    ctx.fillStyle = '#1d4ed8'; ctx.fillRect(3+rLeg, 18-(rLeg<0?rLeg/2:0), 8, 14);
+    ctx.fillStyle = '#f59e0b'; ctx.fillRect(-14, -32-bY, 28, 22); ctx.fillStyle = '#fef08a'; ctx.fillRect(-12, -25-bY, 25, 14);
+    ctx.fillStyle = '#000'; ctx.fillRect(5, -23-bY, 5, 5);
+    ctx.fillStyle = p.chg ? '#ef4444' : '#2563eb'; ctx.fillRect(-5-(p.chg?-4:arm), -5-bY, 7, 16);
+    ctx.restore();
+    if (p.chg) {
+        const hasGas = score >= 25;
+        ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(x-10, y-25, 56, 8);
+        ctx.fillStyle = hasGas ? (p.pwr===1?'#ef4444':'#10b981') : (Math.floor(Date.now()/120)%2===0 ? '#6b7280' : '#4b5563');
+        ctx.fillRect(x-8, y-23, 52*p.pwr, 4);
+        if (!hasGas) { ctx.fillStyle = '#e5e7eb'; ctx.font = 'bold 10px sans-serif'; ctx.fillText('EMPTY', x+2, y-33); }
+    }
+    if (p.gasOut > 0) { ctx.fillStyle = `rgba(156,163,175,${p.gasOut/30})`; ctx.font = 'bold 13px sans-serif'; ctx.fillText('ガス欠…', x-8, y-30-(30-p.gasOut)*0.6); }
+}
+
+function draw() {
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(0, 0, canvas.width, canvas.height); const camX = p.x - 350;
+    bgLayers.forEach(l => { ctx.fillStyle = l.c; const w = canvas.width; let o = -(camX*l.s)%w; if(o>0) o-=w; ctx.fillRect(o, canvas.height*(1-l.h), w+10, canvas.height*l.h); ctx.fillRect(o+w, canvas.height*(1-l.h), w+10, canvas.height*l.h); });
+    ctx.save(); ctx.translate(-camX, 0);
+    platforms.forEach(pl => { ctx.fillStyle = pl.type==='ground'?'#2e2a72':'#6b21a8'; ctx.fillRect(pl.x, pl.y, pl.width, pl.height); ctx.fillStyle = pl.type==='ground'?'#6366f1':'#a855f7'; ctx.fillRect(pl.x, pl.y, pl.width, pl.type==='ground'?8:6); });
+    drawCharacter(ctx, p.x, p.y);
+    popups.forEach(pu => { ctx.globalAlpha = Math.min(1, pu.life/20); ctx.fillStyle = pu.color; ctx.font = 'bold 20px sans-serif'; ctx.fillText(pu.text, pu.x, pu.y); ctx.globalAlpha = 1; });
+    ctx.restore();
+    
+    ctx.fillStyle = '#ffffff'; ctx.font = 'bold 24px sans-serif'; ctx.fillText(`SCORE: ${score}$`, 30, 45);
+}
+
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
+```[cite: 1]
